@@ -1,0 +1,150 @@
+import type { AlgorithmStep } from '../types';
+
+// 深拷贝矩阵
+function cloneMatrix(matrix: number[][]): number[][] {
+  return matrix.map(row => [...row]);
+}
+
+// 生成方法一（O(m+n)额外空间）的算法步骤
+export function generateExtraSpaceSteps(inputMatrix: number[][]): AlgorithmStep[] {
+  const steps: AlgorithmStep[] = [];
+  const m = inputMatrix.length;
+  const n = inputMatrix[0].length;
+  
+  const matrix = cloneMatrix(inputMatrix);
+  const rowHasZero: boolean[] = new Array(m).fill(false);
+  const colHasZero: boolean[] = new Array(n).fill(false);
+  
+  let stepId = 0;
+  
+  // 初始化步骤
+  steps.push({
+    id: stepId++,
+    description: '初始化矩阵和辅助数组 rowHasZero、colHasZero',
+    codeLines: { java: [3, 4, 5], python: [3, 4, 5], golang: [2, 3, 4], javascript: [2, 3, 4] },
+    matrix: cloneMatrix(matrix),
+    highlightCells: [],
+    markedRows: [],
+    markedCols: [],
+    variables: {
+      m,
+      n,
+      rowHasZero: rowHasZero.map(v => v ? 'T' : 'F').join(','),
+      colHasZero: colHasZero.map(v => v ? 'T' : 'F').join(','),
+    },
+    animationType: 'init',
+  });
+  
+  // 第一阶段：扫描矩阵，记录包含0的行和列
+  for (let i = 0; i < m; i++) {
+    for (let j = 0; j < n; j++) {
+      const isZero = matrix[i][j] === 0;
+      
+      steps.push({
+        id: stepId++,
+        description: `扫描位置 [${i}][${j}]，值为 ${matrix[i][j]}${isZero ? '，发现0！标记第' + i + '行和第' + j + '列' : ''}`,
+        codeLines: { java: [8, 9, 10, 11, 12], python: [8, 9, 10, 11, 12], golang: [7, 8, 9, 10, 11], javascript: [7, 8, 9, 10, 11] },
+        matrix: cloneMatrix(matrix),
+        highlightCells: [[i, j]],
+        markedRows: rowHasZero.map((v, idx) => v ? idx : -1).filter(v => v >= 0),
+        markedCols: colHasZero.map((v, idx) => v ? idx : -1).filter(v => v >= 0),
+        variables: {
+          i,
+          j,
+          'matrix[i][j]': matrix[i][j],
+          rowHasZero: rowHasZero.map(v => v ? 'T' : 'F').join(','),
+          colHasZero: colHasZero.map(v => v ? 'T' : 'F').join(','),
+        },
+        animationType: 'scan',
+        annotations: isZero ? [
+          { position: [i, j], text: '发现0', placement: 'top' }
+        ] : undefined,
+      });
+      
+      if (isZero) {
+        rowHasZero[i] = true;
+        colHasZero[j] = true;
+        
+        steps.push({
+          id: stepId++,
+          description: `标记 rowHasZero[${i}] = true, colHasZero[${j}] = true`,
+          codeLines: { java: [11, 12], python: [11, 12], golang: [10, 11], javascript: [10, 11] },
+          matrix: cloneMatrix(matrix),
+          highlightCells: [[i, j]],
+          markedRows: rowHasZero.map((v, idx) => v ? idx : -1).filter(v => v >= 0),
+          markedCols: colHasZero.map((v, idx) => v ? idx : -1).filter(v => v >= 0),
+          variables: {
+            i,
+            j,
+            rowHasZero: rowHasZero.map(v => v ? 'T' : 'F').join(','),
+            colHasZero: colHasZero.map(v => v ? 'T' : 'F').join(','),
+          },
+          animationType: 'mark',
+        });
+      }
+    }
+  }
+  
+  // 扫描完成总结
+  steps.push({
+    id: stepId++,
+    description: `第一阶段完成：已记录所有包含0的行和列`,
+    codeLines: { java: [15], python: [13], golang: [14], javascript: [14] },
+    matrix: cloneMatrix(matrix),
+    highlightCells: [],
+    markedRows: rowHasZero.map((v, idx) => v ? idx : -1).filter(v => v >= 0),
+    markedCols: colHasZero.map((v, idx) => v ? idx : -1).filter(v => v >= 0),
+    variables: {
+      rowHasZero: rowHasZero.map(v => v ? 'T' : 'F').join(','),
+      colHasZero: colHasZero.map(v => v ? 'T' : 'F').join(','),
+    },
+    animationType: 'mark',
+  });
+  
+  // 第二阶段：根据标记置零
+  for (let i = 0; i < m; i++) {
+    for (let j = 0; j < n; j++) {
+      const shouldSetZero = rowHasZero[i] || colHasZero[j];
+      const oldValue = matrix[i][j];
+      
+      if (shouldSetZero && oldValue !== 0) {
+        matrix[i][j] = 0;
+        
+        steps.push({
+          id: stepId++,
+          description: `位置 [${i}][${j}]：${rowHasZero[i] ? '第' + i + '行有0' : ''}${rowHasZero[i] && colHasZero[j] ? '且' : ''}${colHasZero[j] ? '第' + j + '列有0' : ''}，将 ${oldValue} 置为 0`,
+          codeLines: { java: [18, 19, 20, 21], python: [15, 16, 17], golang: [17, 18, 19, 20], javascript: [17, 18, 19, 20] },
+          matrix: cloneMatrix(matrix),
+          highlightCells: [[i, j]],
+          markedRows: rowHasZero.map((v, idx) => v ? idx : -1).filter(v => v >= 0),
+          markedCols: colHasZero.map((v, idx) => v ? idx : -1).filter(v => v >= 0),
+          variables: {
+            i,
+            j,
+            'rowHasZero[i]': rowHasZero[i],
+            'colHasZero[j]': colHasZero[j],
+          },
+          animationType: 'set-zero',
+          annotations: [
+            { position: [i, j], text: `${oldValue}→0`, placement: 'top' }
+          ],
+        });
+      }
+    }
+  }
+  
+  // 完成
+  steps.push({
+    id: stepId++,
+    description: '算法完成！所有包含0的行和列都已置零',
+    codeLines: { java: [24], python: [17], golang: [22], javascript: [22] },
+    matrix: cloneMatrix(matrix),
+    highlightCells: [],
+    markedRows: [],
+    markedCols: [],
+    variables: {},
+    animationType: 'complete',
+  });
+  
+  return steps;
+}
