@@ -63,12 +63,28 @@ export function generateExtraSpaceSteps(inputMatrix: number[][]): AlgorithmStep[
       
       if (isZero) {
         rowHasZero[i] = true;
-        colHasZero[j] = true;
-        
         steps.push({
           id: stepId++,
-          description: `标记 rowHasZero[${i}] = true, colHasZero[${j}] = true`,
-          codeLines: { java: [11, 12], python: [11, 12], golang: [10, 11], javascript: [10, 11] },
+          description: `发现 [${i}][${j}] 为 0，先将 rowHasZero[${i}] 设为 true，记住第 ${i} 行需要清零`,
+          codeLines: { java: [11], python: [11], golang: [10], javascript: [10] },
+          matrix: cloneMatrix(matrix),
+          highlightCells: [[i, j]],
+          markedRows: rowHasZero.map((v, idx) => v ? idx : -1).filter(v => v >= 0),
+          markedCols: colHasZero.map((v, idx) => v ? idx : -1).filter(v => v >= 0),
+          variables: {
+            i,
+            j,
+            rowHasZero: rowHasZero.map(v => v ? 'T' : 'F').join(','),
+            colHasZero: colHasZero.map(v => v ? 'T' : 'F').join(','),
+          },
+          animationType: 'mark',
+        });
+
+        colHasZero[j] = true;
+        steps.push({
+          id: stepId++,
+          description: `接着将 colHasZero[${j}] 设为 true，记住第 ${j} 列也需要清零`,
+          codeLines: { java: [12], python: [12], golang: [11], javascript: [11] },
           matrix: cloneMatrix(matrix),
           highlightCells: [[i, j]],
           markedRows: rowHasZero.map((v, idx) => v ? idx : -1).filter(v => v >= 0),
@@ -106,28 +122,35 @@ export function generateExtraSpaceSteps(inputMatrix: number[][]): AlgorithmStep[
     for (let j = 0; j < n; j++) {
       const shouldSetZero = rowHasZero[i] || colHasZero[j];
       const oldValue = matrix[i][j];
-      
+      const reason = rowHasZero[i] ? `第 ${i} 行已标记` : `第 ${j} 列已标记`;
+
+      steps.push({
+        id: stepId++,
+        description: shouldSetZero
+          ? `检查 [${i}][${j}]：${reason}，该位置需要置零`
+          : `检查 [${i}][${j}]：第 ${i} 行和第 ${j} 列都未标记，保留 ${oldValue}`,
+        codeLines: { java: [18, 19, 20], python: [15, 16], golang: [17, 18, 19], javascript: [17, 18, 19] },
+        matrix: cloneMatrix(matrix),
+        highlightCells: [[i, j]],
+        markedRows: rowHasZero.map((v, idx) => v ? idx : -1).filter(v => v >= 0),
+        markedCols: colHasZero.map((v, idx) => v ? idx : -1).filter(v => v >= 0),
+        variables: { i, j, 'rowHasZero[i]': rowHasZero[i], 'colHasZero[j]': colHasZero[j] },
+        animationType: 'scan',
+      });
+
       if (shouldSetZero && oldValue !== 0) {
         matrix[i][j] = 0;
-        
         steps.push({
           id: stepId++,
-          description: `位置 [${i}][${j}]：${rowHasZero[i] ? '第' + i + '行有0' : ''}${rowHasZero[i] && colHasZero[j] ? '且' : ''}${colHasZero[j] ? '第' + j + '列有0' : ''}，将 ${oldValue} 置为 0`,
-          codeLines: { java: [18, 19, 20, 21], python: [15, 16, 17], golang: [17, 18, 19, 20], javascript: [17, 18, 19, 20] },
+          description: `根据标记将 [${i}][${j}] 从 ${oldValue} 写为 0，矩阵其余单元格保持不变`,
+          codeLines: { java: [21], python: [17], golang: [20], javascript: [20] },
           matrix: cloneMatrix(matrix),
           highlightCells: [[i, j]],
           markedRows: rowHasZero.map((v, idx) => v ? idx : -1).filter(v => v >= 0),
           markedCols: colHasZero.map((v, idx) => v ? idx : -1).filter(v => v >= 0),
-          variables: {
-            i,
-            j,
-            'rowHasZero[i]': rowHasZero[i],
-            'colHasZero[j]': colHasZero[j],
-          },
+          variables: { i, j, 'matrix[i][j]': 0 },
           animationType: 'set-zero',
-          annotations: [
-            { position: [i, j], text: `${oldValue}→0`, placement: 'top' }
-          ],
+          annotations: [{ position: [i, j], text: `${oldValue}→0`, placement: 'top' }],
         });
       }
     }

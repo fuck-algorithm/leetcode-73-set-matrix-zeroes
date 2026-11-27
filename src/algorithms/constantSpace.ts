@@ -151,25 +151,31 @@ export function generateConstantSpaceSteps(inputMatrix: number[][]): AlgorithmSt
       
       if (isZero) {
         matrix[i][0] = 0;
-        matrix[0][j] = 0;
-        
         steps.push({
           id: stepId++,
-          description: `标记 matrix[${i}][0] = 0, matrix[0][${j}] = 0`,
-          codeLines: { java: [26, 27], python: [11, 12], golang: [24, 25], javascript: [25, 26] },
+          description: `用第一列的首格记录第 ${i} 行需要置零；matrix[${i}][0] 变为 0`,
+          codeLines: { java: [26], python: [11], golang: [24], javascript: [25] },
           matrix: cloneMatrix(matrix),
-          highlightCells: [[i, j], [i, 0], [0, j]],
+          highlightCells: [[i, j], [i, 0]],
           markedRows: firstRowHasZero ? [0] : [],
           markedCols: firstColHasZero ? [0] : [],
-          variables: {
-            'matrix[i][0]': 0,
-            'matrix[0][j]': 0,
-          },
+          variables: { 'matrix[i][0]': 0 },
           animationType: 'mark',
-          arrows: [
-            { from: [i, j], to: [i, 0], label: '标记行', color: '#ef4444' },
-            { from: [i, j], to: [0, j], label: '标记列', color: '#3b82f6' },
-          ],
+          arrows: [{ from: [i, j], to: [i, 0], label: '记录行标记', color: '#ef4444' }],
+        });
+
+        matrix[0][j] = 0;
+        steps.push({
+          id: stepId++,
+          description: `用第一行的首格记录第 ${j} 列需要置零；matrix[0][${j}] 变为 0`,
+          codeLines: { java: [27], python: [12], golang: [25], javascript: [26] },
+          matrix: cloneMatrix(matrix),
+          highlightCells: [[i, j], [0, j]],
+          markedRows: firstRowHasZero ? [0] : [],
+          markedCols: firstColHasZero ? [0] : [],
+          variables: { 'matrix[0][j]': 0 },
+          animationType: 'mark',
+          arrows: [{ from: [i, j], to: [0, j], label: '记录列标记', color: '#3b82f6' }],
         });
       }
     }
@@ -192,97 +198,82 @@ export function generateConstantSpaceSteps(inputMatrix: number[][]): AlgorithmSt
     for (let j = 1; j < n; j++) {
       const shouldSetZero = matrix[i][0] === 0 || matrix[0][j] === 0;
       const oldValue = matrix[i][j];
-      
+      const rowMarked = matrix[i][0] === 0;
+
+      steps.push({
+        id: stepId++,
+        description: shouldSetZero
+          ? `检查 [${i}][${j}]：${rowMarked ? `行标记 [${i}][0]` : `列标记 [0][${j}]`} 为 0，因此该格需要清零`
+          : `检查 [${i}][${j}]：行标记和列标记都非 0，因此保留 ${oldValue}`,
+        codeLines: { java: [32, 33, 34], python: [16], golang: [30, 31, 32], javascript: [31, 32, 33] },
+        matrix: cloneMatrix(matrix),
+        highlightCells: [[i, j], [i, 0], [0, j]],
+        markedRows: firstRowHasZero ? [0] : [],
+        markedCols: firstColHasZero ? [0] : [],
+        variables: { i, j, 'matrix[i][0]': matrix[i][0], 'matrix[0][j]': matrix[0][j] },
+        animationType: 'scan',
+      });
+
       if (shouldSetZero && oldValue !== 0) {
         matrix[i][j] = 0;
-        
         steps.push({
           id: stepId++,
-          description: `位置 [${i}][${j}]：matrix[${i}][0]=${matrix[i][0]===0?'0':'非0'}, matrix[0][${j}]=${matrix[0][j]===0?'0':'非0'}，将 ${oldValue} 置为 0`,
-          codeLines: { java: [32, 33, 34, 35], python: [16, 17], golang: [30, 31, 32, 33], javascript: [31, 32, 33, 34] },
+          description: `按标记将 [${i}][${j}] 从 ${oldValue} 写为 0，其他单元格暂时不动`,
+          codeLines: { java: [35], python: [17], golang: [33], javascript: [34] },
           matrix: cloneMatrix(matrix),
-          highlightCells: [[i, j], [i, 0], [0, j]],
+          highlightCells: [[i, j]],
           markedRows: firstRowHasZero ? [0] : [],
           markedCols: firstColHasZero ? [0] : [],
-          variables: {
-            i,
-            j,
-            'matrix[i][0]': matrix[i][0],
-            'matrix[0][j]': matrix[0][j],
-          },
+          variables: { i, j, 'matrix[i][j]': 0 },
           animationType: 'set-zero',
-          annotations: [
-            { position: [i, j], text: `${oldValue}→0`, placement: 'top' }
-          ],
+          annotations: [{ position: [i, j], text: `${oldValue}→0`, placement: 'top' }],
         });
       }
     }
   }
   
-  // 处理第一行
+  // 处理第一行：逐格写入，避免一帧同时改变整行
   if (firstRowHasZero) {
-    steps.push({
-      id: stepId++,
-      description: '第一行原本包含0，将整个第一行置零',
-      codeLines: { java: [40, 41, 42, 43], python: [25, 26, 27], golang: [38, 39, 40, 41], javascript: [39, 40, 41, 42] },
-      matrix: cloneMatrix(matrix),
-      highlightCells: Array.from({ length: n }, (_, j) => [0, j] as [number, number]),
-      markedRows: [0],
-      markedCols: firstColHasZero ? [0] : [],
-      variables: {
-        firstRowHasZero: true,
-      },
-      animationType: 'set-zero',
-    });
-    
     for (let j = 0; j < n; j++) {
+      const oldValue = matrix[0][j];
       matrix[0][j] = 0;
+      steps.push({
+        id: stepId++,
+        description: oldValue === 0
+          ? `检查第一行 [0][${j}]，它已经是 0，无需改写`
+          : `第一行标记要求清零，将 [0][${j}] 从 ${oldValue} 改为 0`,
+        codeLines: { java: [42], python: [27], golang: [40], javascript: [41] },
+        matrix: cloneMatrix(matrix),
+        highlightCells: [[0, j]],
+        markedRows: [0],
+        markedCols: firstColHasZero ? [0] : [],
+        variables: { j, 'matrix[0][j]': 0 },
+        animationType: 'set-zero',
+        annotations: oldValue === 0 ? undefined : [{ position: [0, j], text: `${oldValue}→0`, placement: 'top' }],
+      });
     }
-    
-    steps.push({
-      id: stepId++,
-      description: '第一行已全部置零',
-      codeLines: { java: [42], python: [27], golang: [40], javascript: [41] },
-      matrix: cloneMatrix(matrix),
-      highlightCells: [],
-      markedRows: [],
-      markedCols: firstColHasZero ? [0] : [],
-      variables: {},
-      animationType: 'set-zero',
-    });
   }
-  
-  // 处理第一列
+
+  // 处理第一列：逐格写入，保持每一步只有一个目标单元格
   if (firstColHasZero) {
-    steps.push({
-      id: stepId++,
-      description: '第一列原本包含0，将整个第一列置零',
-      codeLines: { java: [47, 48, 49, 50], python: [20, 21, 22], golang: [45, 46, 47, 48], javascript: [46, 47, 48, 49] },
-      matrix: cloneMatrix(matrix),
-      highlightCells: Array.from({ length: m }, (_, i) => [i, 0] as [number, number]),
-      markedRows: [],
-      markedCols: [0],
-      variables: {
-        firstColHasZero: true,
-      },
-      animationType: 'set-zero',
-    });
-    
     for (let i = 0; i < m; i++) {
+      const oldValue = matrix[i][0];
       matrix[i][0] = 0;
+      steps.push({
+        id: stepId++,
+        description: oldValue === 0
+          ? `检查第一列 [${i}][0]，它已经是 0，无需改写`
+          : `第一列标记要求清零，将 [${i}][0] 从 ${oldValue} 改为 0`,
+        codeLines: { java: [49], python: [22], golang: [47], javascript: [48] },
+        matrix: cloneMatrix(matrix),
+        highlightCells: [[i, 0]],
+        markedRows: firstRowHasZero ? [0] : [],
+        markedCols: [0],
+        variables: { i, 'matrix[i][0]': 0 },
+        animationType: 'set-zero',
+        annotations: oldValue === 0 ? undefined : [{ position: [i, 0], text: `${oldValue}→0`, placement: 'top' }],
+      });
     }
-    
-    steps.push({
-      id: stepId++,
-      description: '第一列已全部置零',
-      codeLines: { java: [49], python: [22], golang: [47], javascript: [48] },
-      matrix: cloneMatrix(matrix),
-      highlightCells: [],
-      markedRows: [],
-      markedCols: [],
-      variables: {},
-      animationType: 'set-zero',
-    });
   }
   
   // 完成
