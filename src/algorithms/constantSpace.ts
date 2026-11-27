@@ -161,7 +161,7 @@ export function generateConstantSpaceSteps(inputMatrix: number[][]): AlgorithmSt
           markedCols: firstColHasZero ? [0] : [],
           variables: { 'matrix[i][0]': 0 },
           animationType: 'mark',
-          arrows: [{ from: [i, j], to: [i, 0], label: '记录行标记', color: '#ef4444' }],
+          arrows: [{ from: [i, j], to: [i, 0], label: '记录行标记', color: '#ef4444', targetLane: 'row' }],
         });
 
         matrix[0][j] = 0;
@@ -175,7 +175,7 @@ export function generateConstantSpaceSteps(inputMatrix: number[][]): AlgorithmSt
           markedCols: firstColHasZero ? [0] : [],
           variables: { 'matrix[0][j]': 0 },
           animationType: 'mark',
-          arrows: [{ from: [i, j], to: [0, j], label: '记录列标记', color: '#3b82f6' }],
+          arrows: [{ from: [i, j], to: [0, j], label: '记录列标记', color: '#3b82f6', targetLane: 'column' }],
         });
       }
     }

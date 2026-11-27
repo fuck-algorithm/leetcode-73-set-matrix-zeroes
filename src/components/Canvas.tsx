@@ -1,6 +1,7 @@
-import { useEffect, useRef, useState, useCallback } from 'react';
+import { useEffect, useRef, useCallback } from 'react';
 import * as d3 from 'd3';
-import type { AlgorithmStep, AlgorithmType } from '../types';
+import type { AlgorithmStep, AlgorithmType, Arrow } from '../types';
+import { cellCenter, cellOrigin, computeLayout, LAYOUT } from '../utils/layout';
 import './Canvas.css';
 
 interface CanvasProps {
@@ -8,304 +9,182 @@ interface CanvasProps {
   algorithm: AlgorithmType;
 }
 
+type CanvasGroup = d3.Selection<SVGGElement, unknown, SVGSVGElement, unknown>;
+
+function cellFill(row: number, col: number, value: number, algorithm: AlgorithmType, rows: Set<number>, cols: Set<number>, focus: Set<string>) {
+  if (focus.has(`${row}:${col}`)) return '#fbbf24';
+  if (algorithm === 'constant-space' && ((row === 0 && rows.has(0)) || (col === 0 && cols.has(0)))) return '#0f766e';
+  if (value === 0) return '#b91c1c';
+  if (rows.has(row) || cols.has(col)) return '#334155';
+  return '#1e293b';
+}
+
+function drawArrows(group: CanvasGroup, arrows: Arrow[], layout: ReturnType<typeof computeLayout>) {
+  const defs = group.selectAll<SVGDefsElement, string>('.matrix-defs').data(['defs']).join('defs').attr('class', 'matrix-defs');
+  const marker = defs.selectAll<SVGMarkerElement, string>('#matrix-arrowhead').data(['arrow']).join('marker')
+    .attr('id', 'matrix-arrowhead').attr('viewBox', '0 -5 10 10').attr('refX', 8).attr('refY', 0)
+    .attr('markerWidth', 6).attr('markerHeight', 6).attr('orient', 'auto');
+  marker.selectAll<SVGPathElement, string>('path').data(['arrow']).join('path')
+    .attr('d', 'M0,-5L10,0L0,5').attr('fill', 'context-stroke');
+
+  const positioned = arrows.map((arrow, index) => {
+    const start = cellCenter(layout, arrow.from[0], arrow.from[1]);
+    const cellEnd = cellCenter(layout, arrow.to[0], arrow.to[1]);
+    const end = arrow.targetLane === 'row'
+      ? { x: layout.rowMarkX + Math.min(48, layout.cellSize * 0.8) / 2, y: start.y }
+      : arrow.targetLane === 'column'
+        ? { x: cellEnd.x, y: layout.matrixY - LAYOUT.colTitleHeight + 9 }
+        : cellEnd;
+    const length = Math.hypot(end.x - start.x, end.y - start.y) || 1;
+    const ux = (end.x - start.x) / length;
+    const uy = (end.y - start.y) / length;
+    const inset = layout.cellSize * 0.43;
+    const laneInset = arrow.targetLane ? 10 : inset;
+    return {
+      ...arrow,
+      id: `${arrow.from.join(':')}-${arrow.to.join(':')}-${arrow.targetLane ?? 'cell'}-${index}`,
+      x1: start.x + ux * inset, y1: start.y + uy * inset,
+      x2: end.x - ux * laneInset, y2: end.y - uy * laneInset,
+    };
+  }).filter(arrow => Math.hypot(arrow.x2 - arrow.x1, arrow.y2 - arrow.y1) > 0);
+  const layer = group.selectAll<SVGGElement, string>('.matrix-arrows').data(['arrows']).join('g').attr('class', 'matrix-arrows');
+  layer.selectAll<SVGLineElement, typeof positioned[number]>('line').data(positioned, arrow => arrow.id).join('line')
+    .attr('x1', arrow => arrow.x1).attr('y1', arrow => arrow.y1).attr('x2', arrow => arrow.x2).attr('y2', arrow => arrow.y2)
+    .attr('stroke', arrow => arrow.color ?? '#fbbf24').attr('stroke-width', 2.5).attr('marker-end', 'url(#matrix-arrowhead)');
+  layer.selectAll<SVGTextElement, typeof positioned[number]>('text').data(positioned.filter(arrow => arrow.label), arrow => arrow.id).join('text')
+    .attr('x', arrow => (arrow.x1 + arrow.x2) / 2).attr('y', arrow => (arrow.y1 + arrow.y2) / 2 - 5)
+    .attr('text-anchor', 'middle').attr('fill', arrow => arrow.color ?? '#fbbf24')
+    .attr('font-size', Math.min(11, layout.cellSize * 0.24)).attr('paint-order', 'stroke')
+    .attr('stroke', '#0f172a').attr('stroke-width', 4).text(arrow => arrow.label ?? '');
+}
+
+function drawFrame(root: CanvasGroup, step: AlgorithmStep, algorithm: AlgorithmType, layout: ReturnType<typeof computeLayout>) {
+  const { cellSize, matrixX, matrixY } = layout;
+  const matrix = step.matrix;
+  const rows = matrix.length;
+  const cols = matrix[0].length;
+  const rowMarks = new Set(step.markedRows);
+  const colMarks = new Set(step.markedCols);
+  const focus = new Set(step.highlightCells.map(([row, col]) => `${row}:${col}`));
+  const lane = root.selectAll<SVGGElement, string>('.matrix-lanes').data(['lanes']).join('g').attr('class', 'matrix-lanes');
+
+  if (algorithm === 'extra-space') {
+    lane.selectAll<SVGTextElement, string>('.lane-title').data(['row', 'column']).join('text')
+      .attr('class', 'lane-title').attr('x', name => name === 'row' ? layout.rowMarkX : matrixX + layout.matrixWidth / 2)
+      .attr('y', name => name === 'row' ? matrixY - 8 : matrixY - LAYOUT.colTitleHeight - 7)
+      .attr('text-anchor', name => name === 'column' ? 'middle' : 'start').attr('fill', '#94a3b8').attr('font-size', 10)
+      .text(name => name === 'row' ? 'rowHasZero' : 'colHasZero');
+    lane.selectAll<SVGRectElement, number>('.row-marker').data(d3.range(rows)).join('rect')
+      .attr('class', 'row-marker').attr('x', layout.rowMarkX).attr('y', row => matrixY + row * cellSize)
+      .attr('width', Math.min(48, cellSize * 0.8)).attr('height', cellSize - LAYOUT.cellGap).attr('rx', 5)
+      .attr('fill', row => rowMarks.has(row) ? '#b45309' : '#334155').attr('stroke', row => rowMarks.has(row) ? '#fbbf24' : '#475569');
+    lane.selectAll<SVGTextElement, number>('.row-marker-label').data(d3.range(rows)).join('text')
+      .attr('class', 'row-marker-label').attr('x', layout.rowMarkX + Math.min(48, cellSize * 0.8) / 2)
+      .attr('y', row => matrixY + row * cellSize + cellSize / 2 + 4).attr('text-anchor', 'middle')
+      .attr('fill', '#f8fafc').attr('font-size', Math.min(12, cellSize * 0.32)).text(row => rowMarks.has(row) ? 'T' : 'F');
+    lane.selectAll<SVGRectElement, number>('.col-marker').data(d3.range(cols)).join('rect')
+      .attr('class', 'col-marker').attr('x', col => matrixX + col * cellSize).attr('y', matrixY - LAYOUT.colTitleHeight)
+      .attr('width', cellSize - LAYOUT.cellGap).attr('height', Math.min(18, LAYOUT.colTitleHeight - 4)).attr('rx', 5)
+      .attr('fill', col => colMarks.has(col) ? '#b45309' : '#334155').attr('stroke', col => colMarks.has(col) ? '#fbbf24' : '#475569');
+    lane.selectAll<SVGTextElement, number>('.col-marker-label').data(d3.range(cols)).join('text')
+      .attr('class', 'col-marker-label').attr('x', col => matrixX + col * cellSize + cellSize / 2)
+      .attr('y', matrixY - LAYOUT.colTitleHeight + 13).attr('text-anchor', 'middle').attr('fill', '#f8fafc')
+      .attr('font-size', 10).text(col => colMarks.has(col) ? 'T' : 'F');
+  } else {
+    lane.selectAll<SVGTextElement, string>('.lane-title').data([]).join('text');
+    lane.selectAll<SVGRectElement, number>('.row-marker, .col-marker').data([]).join('rect');
+    lane.selectAll<SVGTextElement, number>('.row-marker-label, .col-marker-label').data([]).join('text');
+  }
+
+  const cells = matrix.flatMap((values, row) => values.map((value, col) => ({ row, col, value })));
+  const cellLayer = root.selectAll<SVGGElement, string>('.matrix-cells').data(['cells']).join('g').attr('class', 'matrix-cells');
+  const cellGroups = cellLayer.selectAll<SVGGElement, typeof cells[number]>('.matrix-cell')
+    .data(cells, cell => `${cell.row}:${cell.col}`).join('g').attr('class', 'matrix-cell')
+    .attr('transform', cell => {
+      const point = cellOrigin(layout, cell.row, cell.col);
+      return `translate(${point.x},${point.y})`;
+    });
+  cellGroups.selectAll<SVGRectElement, typeof cells[number]>('rect').data(cell => [cell]).join('rect')
+    .attr('width', cellSize - LAYOUT.cellGap).attr('height', cellSize - LAYOUT.cellGap)
+    .attr('rx', Math.min(7, cellSize * 0.12)).attr('fill', cell => cellFill(cell.row, cell.col, cell.value, algorithm, rowMarks, colMarks, focus))
+    .attr('stroke', cell => focus.has(`${cell.row}:${cell.col}`) ? '#fbbf24' : '#64748b')
+    .attr('stroke-width', cell => focus.has(`${cell.row}:${cell.col}`) ? 3 : 1);
+  cellGroups.selectAll<SVGTextElement, typeof cells[number]>('text').data(cell => [cell]).join('text')
+    .attr('x', cellSize / 2).attr('y', cellSize / 2 + Math.min(5, cellSize * 0.12))
+    .attr('text-anchor', 'middle').attr('dominant-baseline', 'middle')
+    .attr('fill', cell => focus.has(`${cell.row}:${cell.col}`) ? '#111827' : '#f8fafc')
+    .attr('font-size', Math.min(20, cellSize * 0.36)).attr('font-weight', 650).text(cell => cell.value);
+  root.selectAll<SVGTextElement, number>('.column-index').data(d3.range(cols)).join('text')
+    .attr('class', 'column-index').attr('x', col => matrixX + col * cellSize + cellSize / 2).attr('y', matrixY - 5)
+    .attr('text-anchor', 'middle').attr('fill', '#94a3b8').attr('font-size', Math.min(12, cellSize * 0.24)).text(col => `[${col}]`);
+  root.selectAll<SVGTextElement, number>('.row-index').data(d3.range(rows)).join('text')
+    .attr('class', 'row-index').attr('x', matrixX - 8).attr('y', row => matrixY + row * cellSize + cellSize / 2 + 4)
+    .attr('text-anchor', 'end').attr('fill', '#94a3b8').attr('font-size', Math.min(12, cellSize * 0.24)).text(row => `[${row}]`);
+
+  drawArrows(root, step.arrows ?? [], layout);
+  const annotations = step.annotations ?? [];
+  root.selectAll<SVGTextElement, typeof annotations[number]>('.matrix-annotation')
+    .data(annotations, annotation => `${annotation.position.join(':')}-${annotation.text}`).join('text')
+    .attr('class', 'matrix-annotation').attr('x', annotation => cellCenter(layout, ...annotation.position).x)
+    .attr('y', annotation => {
+      const center = cellCenter(layout, ...annotation.position);
+      return annotation.placement === 'bottom' ? center.y + cellSize * 0.65 : center.y - cellSize * 0.55;
+    }).attr('text-anchor', 'middle').attr('fill', '#fde68a').attr('font-size', Math.min(11, cellSize * 0.23))
+    .attr('paint-order', 'stroke').attr('stroke', '#0f172a').attr('stroke-width', 3).text(annotation => annotation.text);
+  root.selectAll<SVGTextElement, string>('.step-description').data([step.description]).join('text')
+    .attr('class', 'step-description').attr('x', layout.totalWidth / 2).attr('y', layout.descY)
+    .attr('text-anchor', 'middle').attr('fill', '#e2e8f0').attr('font-size', Math.min(14, cellSize * 0.28))
+    .text(description => description);
+}
+
 export function Canvas({ step, algorithm }: CanvasProps) {
   const svgRef = useRef<SVGSVGElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
-  const [transform, setTransform] = useState({ x: 0, y: 0, scale: 1 });
-  
+  const zoomRef = useRef<d3.ZoomBehavior<SVGSVGElement, unknown> | null>(null);
   const resetView = useCallback(() => {
-    setTransform({ x: 0, y: 0, scale: 1 });
+    if (svgRef.current && zoomRef.current) d3.select(svgRef.current).transition().duration(180).call(zoomRef.current.transform, d3.zoomIdentity);
   }, []);
-  
+
   useEffect(() => {
-    if (!svgRef.current || !containerRef.current || !step) return;
-    
+    if (!svgRef.current || !containerRef.current || !step?.matrix.length || !step.matrix[0]?.length) return;
     const svg = d3.select(svgRef.current);
     const container = containerRef.current;
-    const width = container.clientWidth;
-    const height = container.clientHeight;
-    
-    svg.attr('width', width).attr('height', height);
-    
-    // 清除之前的内容
-    svg.selectAll('*').remove();
-    
-    // 创建主组，应用变换
-    const mainGroup = svg.append('g')
-      .attr('transform', `translate(${width/2 + transform.x}, ${height/2 + transform.y}) scale(${transform.scale})`);
-    
-    const matrix = step.matrix;
-    const m = matrix.length;
-    const n = matrix[0].length;
-    
-    // 计算单元格大小
-    const cellSize = Math.min(60, Math.min((width - 200) / (n + 2), (height - 150) / (m + 2)));
-    const matrixWidth = n * cellSize;
-    const matrixHeight = m * cellSize;
-    
-    // 绘制矩阵
-    const matrixGroup = mainGroup.append('g')
-      .attr('transform', `translate(${-matrixWidth/2}, ${-matrixHeight/2})`);
-    
-    // 绘制行标记（rowHasZero）
-    if (algorithm === 'extra-space') {
-      const rowMarkGroup = matrixGroup.append('g')
-        .attr('transform', `translate(${-cellSize * 1.5}, 0)`);
-      
-      rowMarkGroup.append('text')
-        .attr('x', cellSize / 2)
-        .attr('y', -10)
-        .attr('text-anchor', 'middle')
-        .attr('fill', '#94a3b8')
-        .attr('font-size', '10px')
-        .text('rowHasZero');
-      
-      for (let i = 0; i < m; i++) {
-        const isMarked = step.markedRows.includes(i);
-        
-        rowMarkGroup.append('rect')
-          .attr('x', 0)
-          .attr('y', i * cellSize)
-          .attr('width', cellSize)
-          .attr('height', cellSize)
-          .attr('fill', isMarked ? '#ef4444' : '#334155')
-          .attr('stroke', '#475569')
-          .attr('stroke-width', 1)
-          .attr('rx', 4);
-        
-        rowMarkGroup.append('text')
-          .attr('x', cellSize / 2)
-          .attr('y', i * cellSize + cellSize / 2 + 4)
-          .attr('text-anchor', 'middle')
-          .attr('fill', isMarked ? '#fff' : '#94a3b8')
-          .attr('font-size', '12px')
-          .attr('font-weight', isMarked ? 'bold' : 'normal')
-          .text(isMarked ? 'T' : 'F');
-      }
-    }
-    
-    // 绘制列标记（colHasZero）
-    if (algorithm === 'extra-space') {
-      const colMarkGroup = matrixGroup.append('g')
-        .attr('transform', `translate(0, ${-cellSize * 1.5})`);
-      
-      colMarkGroup.append('text')
-        .attr('x', -10)
-        .attr('y', cellSize / 2 + 4)
-        .attr('text-anchor', 'end')
-        .attr('fill', '#94a3b8')
-        .attr('font-size', '10px')
-        .text('colHasZero');
-      
-      for (let j = 0; j < n; j++) {
-        const isMarked = step.markedCols.includes(j);
-        
-        colMarkGroup.append('rect')
-          .attr('x', j * cellSize)
-          .attr('y', 0)
-          .attr('width', cellSize)
-          .attr('height', cellSize)
-          .attr('fill', isMarked ? '#3b82f6' : '#334155')
-          .attr('stroke', '#475569')
-          .attr('stroke-width', 1)
-          .attr('rx', 4);
-        
-        colMarkGroup.append('text')
-          .attr('x', j * cellSize + cellSize / 2)
-          .attr('y', cellSize / 2 + 4)
-          .attr('text-anchor', 'middle')
-          .attr('fill', isMarked ? '#fff' : '#94a3b8')
-          .attr('font-size', '12px')
-          .attr('font-weight', isMarked ? 'bold' : 'normal')
-          .text(isMarked ? 'T' : 'F');
-      }
-    }
-    
-    // 绘制矩阵单元格
-    for (let i = 0; i < m; i++) {
-      for (let j = 0; j < n; j++) {
-        const value = matrix[i][j];
-        const isHighlighted = step.highlightCells.some(([r, c]) => r === i && c === j);
-        const isInMarkedRow = step.markedRows.includes(i);
-        const isInMarkedCol = step.markedCols.includes(j);
-        const isZero = value === 0;
-        
-        // 确定单元格颜色
-        let fillColor = '#1e293b';
-        if (isHighlighted) {
-          fillColor = '#fbbf24';
-        } else if (isZero) {
-          fillColor = '#dc2626';
-        } else if (isInMarkedRow || isInMarkedCol) {
-          fillColor = '#374151';
-        }
-        
-        // 第一行/列特殊标记（常数空间算法）
-        if (algorithm === 'constant-space') {
-          if (i === 0 && step.markedRows.includes(0)) {
-            fillColor = isHighlighted ? '#fbbf24' : (isZero ? '#dc2626' : '#1d4ed8');
-          }
-          if (j === 0 && step.markedCols.includes(0)) {
-            fillColor = isHighlighted ? '#fbbf24' : (isZero ? '#dc2626' : '#7c3aed');
-          }
-        }
-        
-        const cellGroup = matrixGroup.append('g')
-          .attr('transform', `translate(${j * cellSize}, ${i * cellSize})`);
-        
-        cellGroup.append('rect')
-          .attr('width', cellSize)
-          .attr('height', cellSize)
-          .attr('fill', fillColor)
-          .attr('stroke', isHighlighted ? '#f59e0b' : '#475569')
-          .attr('stroke-width', isHighlighted ? 3 : 1)
-          .attr('rx', 4);
-        
-        cellGroup.append('text')
-          .attr('x', cellSize / 2)
-          .attr('y', cellSize / 2 + 5)
-          .attr('text-anchor', 'middle')
-          .attr('fill', isHighlighted ? '#000' : (isZero ? '#fff' : '#e2e8f0'))
-          .attr('font-size', '14px')
-          .attr('font-weight', isHighlighted || isZero ? 'bold' : 'normal')
-          .text(value);
-        
-        // 行列索引
-        if (i === 0) {
-          matrixGroup.append('text')
-            .attr('x', j * cellSize + cellSize / 2)
-            .attr('y', -8)
-            .attr('text-anchor', 'middle')
-            .attr('fill', '#64748b')
-            .attr('font-size', '11px')
-            .text(`[${j}]`);
-        }
-        if (j === 0) {
-          matrixGroup.append('text')
-            .attr('x', -8)
-            .attr('y', i * cellSize + cellSize / 2 + 4)
-            .attr('text-anchor', 'end')
-            .attr('fill', '#64748b')
-            .attr('font-size', '11px')
-            .text(`[${i}]`);
-        }
-      }
-    }
-    
-    // 绘制标注
-    if (step.annotations) {
-      step.annotations.forEach((annotation) => {
-        const [row, col] = annotation.position;
-        const x = col * cellSize + cellSize / 2;
-        let y = row * cellSize;
-        
-        if (annotation.placement === 'top') {
-          y -= 15;
-        } else if (annotation.placement === 'bottom') {
-          y += cellSize + 15;
-        }
-        
-        matrixGroup.append('text')
-          .attr('x', x)
-          .attr('y', y)
-          .attr('text-anchor', 'middle')
-          .attr('fill', '#fbbf24')
-          .attr('font-size', '11px')
-          .attr('font-weight', 'bold')
-          .text(annotation.text);
-      });
-    }
-    
-    // 绘制箭头
-    if (step.arrows) {
-      const defs = svg.append('defs');
-      defs.append('marker')
-        .attr('id', 'arrowhead')
-        .attr('viewBox', '0 -5 10 10')
-        .attr('refX', 8)
-        .attr('refY', 0)
-        .attr('markerWidth', 6)
-        .attr('markerHeight', 6)
-        .attr('orient', 'auto')
-        .append('path')
-        .attr('d', 'M0,-5L10,0L0,5')
-        .attr('fill', '#f59e0b');
-      
-      step.arrows.forEach((arrow) => {
-        const [fromRow, fromCol] = arrow.from;
-        const [toRow, toCol] = arrow.to;
-        
-        const fromX = fromCol * cellSize + cellSize / 2 - matrixWidth / 2;
-        const fromY = fromRow * cellSize + cellSize / 2 - matrixHeight / 2;
-        const toX = toCol * cellSize + cellSize / 2 - matrixWidth / 2;
-        const toY = toRow * cellSize + cellSize / 2 - matrixHeight / 2;
-        
-        // 计算箭头起点和终点（从单元格边缘开始）
-        const dx = toX - fromX;
-        const dy = toY - fromY;
-        const dist = Math.sqrt(dx * dx + dy * dy);
-        const offsetStart = cellSize / 2 + 5;
-        const offsetEnd = cellSize / 2 + 5;
-        
-        const startX = fromX + (dx / dist) * offsetStart;
-        const startY = fromY + (dy / dist) * offsetStart;
-        const endX = toX - (dx / dist) * offsetEnd;
-        const endY = toY - (dy / dist) * offsetEnd;
-        
-        mainGroup.append('line')
-          .attr('x1', startX)
-          .attr('y1', startY)
-          .attr('x2', endX)
-          .attr('y2', endY)
-          .attr('stroke', arrow.color || '#f59e0b')
-          .attr('stroke-width', 2)
-          .attr('marker-end', 'url(#arrowhead)');
-        
-        if (arrow.label) {
-          mainGroup.append('text')
-            .attr('x', (startX + endX) / 2)
-            .attr('y', (startY + endY) / 2 - 8)
-            .attr('text-anchor', 'middle')
-            .attr('fill', arrow.color || '#f59e0b')
-            .attr('font-size', '10px')
-            .text(arrow.label);
-        }
-      });
-    }
-    
-    // 绘制步骤描述
-    mainGroup.append('text')
-      .attr('x', 0)
-      .attr('y', matrixHeight / 2 + 50)
-      .attr('text-anchor', 'middle')
-      .attr('fill', '#e2e8f0')
-      .attr('font-size', '14px')
-      .text(step.description);
-    
-    // 设置拖拽和缩放
-    const zoom = d3.zoom<SVGSVGElement, unknown>()
-      .scaleExtent([0.5, 3])
-      .on('zoom', (event) => {
-        setTransform({
-          x: event.transform.x - width / 2,
-          y: event.transform.y - height / 2,
-          scale: event.transform.k,
-        });
-      });
-    
+    const root = svg.selectAll<SVGGElement, string>('.canvas-content').data(['canvas']).join('g').attr('class', 'canvas-content') as unknown as CanvasGroup;
+    let resizeFrame = 0;
+    const render = () => {
+      const width = container.clientWidth;
+      const height = container.clientHeight;
+      if (!width || !height) return;
+      svg.attr('viewBox', `0 0 ${width} ${height}`).attr('preserveAspectRatio', 'xMidYMid meet');
+      const layout = computeLayout(width, height, step.matrix.length, step.matrix[0].length,
+        algorithm === 'extra-space', algorithm === 'extra-space');
+      const scale = Math.min(1, width / layout.totalWidth, height / layout.totalHeight);
+      const baseX = (width - layout.totalWidth * scale) / 2;
+      const baseY = (height - layout.totalHeight * scale) / 2;
+      const zoom = d3.zoomTransform(svgRef.current!);
+      root.attr('transform', `translate(${baseX + zoom.x},${baseY + zoom.y}) scale(${scale * zoom.k})`);
+      drawFrame(root, step, algorithm, layout);
+      container.dataset.layout = JSON.stringify({ width, height, scale, layout });
+    };
+    const zoom = d3.zoom<SVGSVGElement, unknown>().scaleExtent([0.5, 3]).on('zoom', render);
+    zoomRef.current = zoom;
     svg.call(zoom);
-    
-  }, [step, algorithm, transform]);
-  
-  return (
-    <div className="canvas-container" ref={containerRef}>
-      <svg ref={svgRef} className="canvas-svg" />
-      <button className="reset-view-btn" onClick={resetView}>
-        重置视图
-      </button>
-      <div className="canvas-hint">
-        拖拽移动 · 滚轮缩放
-      </div>
-    </div>
-  );
+    const observer = new ResizeObserver(() => {
+      cancelAnimationFrame(resizeFrame);
+      resizeFrame = requestAnimationFrame(render);
+    });
+    observer.observe(container);
+    render();
+    return () => {
+      observer.disconnect();
+      cancelAnimationFrame(resizeFrame);
+      svg.on('.zoom', null);
+    };
+  }, [step, algorithm]);
+
+  return <div className="canvas-container" ref={containerRef}>
+    <svg ref={svgRef} className="canvas-svg" />
+    <button className="reset-view-btn" onClick={resetView}>重置视图</button>
+    <div className="canvas-hint">拖拽移动 · 滚轮缩放</div>
+  </div>;
 }

@@ -33,6 +33,7 @@ export interface Arrow {
   to: [number, number];
   label?: string;
   color?: string;
+  targetLane?: 'row' | 'column';
 }
 
 // 标注类型

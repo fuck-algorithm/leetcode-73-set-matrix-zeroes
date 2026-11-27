@@ -78,6 +78,7 @@ export function generateExtraSpaceSteps(inputMatrix: number[][]): AlgorithmStep[
             colHasZero: colHasZero.map(v => v ? 'T' : 'F').join(','),
           },
           animationType: 'mark',
+          arrows: [{ from: [i, j], to: [i, 0], label: '记录行标记', color: '#ef4444', targetLane: 'row' }],
         });
 
         colHasZero[j] = true;
@@ -96,6 +97,7 @@ export function generateExtraSpaceSteps(inputMatrix: number[][]): AlgorithmStep[
             colHasZero: colHasZero.map(v => v ? 'T' : 'F').join(','),
           },
           animationType: 'mark',
+          arrows: [{ from: [i, j], to: [0, j], label: '记录列标记', color: '#3b82f6', targetLane: 'column' }],
         });
       }
     }
